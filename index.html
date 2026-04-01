@@ -1,53 +1,231 @@
-/**
- * 處理來自網頁的 POST 請求 (報名寫入)
- */
-function doPost(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("報名資料");
-  try {
-    var data = JSON.parse(e.postData.contents);
-    var row = [
-      new Date(),           // 報名時間
-      data.name,            // 姓名
-      data.email,           // Email
-      data.department,      // 單位
-      data.jobTitle,        // 職稱
-      data.snacks,          // 點心需求
-      data.aiFrequency,     // AI使用頻率
-      data.aiTools,         // 已用過的AI工具
-      data.confidence,      // 信心分數
-      data.painPoints,      // 需求痛點
-      data.message          // 會前補充
-    ];
-    sheet.appendRow(row);
-    return ContentService.createTextOutput(JSON.stringify({"result": "success"}))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({"result": "error", "error": err.toString()}))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI工作坊 | 即時報名數據儀表板</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Nunito', 'Noto Sans TC', 'sans-serif'] },
+                    colors: {
+                        macaron: {
+                            pink: '#FFD1DC', blue: '#B5E2FF', green: '#C1E1C1',
+                            purple: '#E6E6FA', yellow: '#FFFACD', peach: '#FFDAB9'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #f8fafc; }
+        .glass-card { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border-radius: 24px; border: 1px solid rgba(255,255,255,0.5); box-shadow: 0 8px 32px rgba(0,0,0,0.03); }
+        .stat-card { transition: transform 0.2s; }
+        .stat-card:hover { transform: translateY(-5px); }
+    </style>
+</head>
+<body class="p-4 md:p-8">
 
-/**
- * 處理來自網頁的 GET 請求 (儀表板讀取)
- */
-function doGet(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("報名資料");
-  var rows = sheet.getDataRange().getValues();
-  var headers = rows.shift(); // 移除標題列
-  
-  var data = rows.map(function(row) {
-    var obj = {};
-    headers.forEach(function(header, i) {
-      obj[header] = row[i];
-    });
-    return obj;
-  });
-  
-  return ContentService.createTextOutput(JSON.stringify(data))
-    .setMimeType(ContentService.MimeType.JSON);
-}
+    <div class="max-w-7xl mx-auto space-y-8">
+        
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <h1 class="text-3xl font-bold text-gray-800">📊 報名即時分析儀表板</h1>
+                <p class="text-gray-500">運用AI快速打造高效能表單工作坊</p>
+            </div>
+            <button onclick="fetchData()" id="refreshBtn" class="flex items-center justify-center px-6 py-3 bg-macaron-blue text-blue-700 font-bold rounded-2xl hover:bg-blue-200 transition shadow-sm">
+                <i class="fa-solid fa-arrows-rotate mr-2" id="refreshIcon"></i> 重新整理數據
+            </button>
+        </header>
 
-function doOptions(e) {
-  return ContentService.createTextOutput("")
-    .setMimeType(ContentService.MimeType.TEXT);
-}
+        <!-- Top Stats -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
+            <div class="glass-card p-6 border-b-4 border-macaron-pink stat-card">
+                <p class="text-gray-500 font-bold">總報名人數</p>
+                <h3 class="text-4xl font-black text-rose-500 mt-2" id="totalCount">--</h3>
+            </div>
+            <div class="glass-card p-6 border-b-4 border-macaron-blue stat-card">
+                <p class="text-gray-500 font-bold">需點心人數</p>
+                <h3 class="text-4xl font-black text-blue-500 mt-2" id="snackCount">--</h3>
+            </div>
+            <div class="glass-card p-6 border-b-4 border-macaron-green stat-card">
+                <p class="text-gray-500 font-bold">信心平均分</p>
+                <h3 class="text-4xl font-black text-green-600 mt-2" id="avgConfidence">--</h3>
+            </div>
+            <div class="glass-card p-6 border-b-4 border-macaron-purple stat-card">
+                <p class="text-gray-500 font-bold">行政人員占比</p>
+                <h3 class="text-4xl font-black text-purple-600 mt-2" id="adminRatio">-- %</h3>
+            </div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <!-- Job Distribution -->
+            <div class="glass-card p-6">
+                <h4 class="text-xl font-bold mb-6 text-gray-700">職稱分佈圖</h4>
+                <div class="h-[300px] flex items-center justify-center">
+                    <canvas id="jobChart"></canvas>
+                </div>
+            </div>
+            <!-- AI Frequency -->
+            <div class="glass-card p-6">
+                <h4 class="text-xl font-bold mb-6 text-gray-700">AI 使用頻率統計</h4>
+                <div class="h-[300px] flex items-center justify-center">
+                    <canvas id="freqChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- List Section -->
+        <div class="glass-card overflow-hidden">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-white/50">
+                <h4 class="text-xl font-bold text-gray-700">最新報名清單</h4>
+                <span class="text-sm text-gray-400">僅顯示最近 10 筆</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left">
+                    <thead>
+                        <tr class="bg-gray-50 text-gray-400 text-sm uppercase">
+                            <th class="px-6 py-4">時間</th>
+                            <th class="px-6 py-4">姓名</th>
+                            <th class="px-6 py-4">單位</th>
+                            <th class="px-6 py-4">職稱</th>
+                            <th class="px-6 py-4">痛點需求</th>
+                        </tr>
+                    </thead>
+                    <tbody id="studentList" class="divide-y divide-gray-100">
+                        <!-- Data will be injected here -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading" class="fixed inset-0 bg-white/80 backdrop-blur-md flex items-center justify-center z-50">
+        <div class="text-center">
+            <div class="w-16 h-16 border-4 border-macaron-pink border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+            <p class="text-rose-500 font-bold">正在從 Google Sheets 讀取即時數據...</p>
+        </div>
+    </div>
+
+    <script>
+        // 請確保此處網址正確 (您的 GAS Web App URL)
+        const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzZfjmg0G7wvtp3pGRSrg3ohdaYfymy-QNMRDrizGnTox51DdGU0-Ei2qEzic8z6wQB/exec";
+        
+        let jobChart, freqChart;
+
+        async function fetchData() {
+            const loading = document.getElementById('loading');
+            const icon = document.getElementById('refreshIcon');
+            
+            loading.style.display = 'flex';
+            icon.classList.add('animate-spin');
+
+            try {
+                const response = await fetch(SCRIPT_URL);
+                const data = await response.json();
+                renderDashboard(data);
+            } catch (error) {
+                console.error("Fetch error:", error);
+                alert("無法讀取資料，請確認 GAS 是否已部署為「任何人」皆可存取。");
+            } finally {
+                loading.style.display = 'none';
+                icon.classList.remove('animate-spin');
+            }
+        }
+
+        function renderDashboard(data) {
+            if (!data || data.length === 0) return;
+
+            // 1. 基礎統計
+            document.getElementById('totalCount').innerText = data.length;
+            const snackCount = data.filter(d => d.點心需求 === "是").length;
+            document.getElementById('snackCount').innerText = snackCount;
+
+            const totalConf = data.reduce((acc, curr) => acc + parseInt(curr.信心分數 || 0), 0);
+            document.getElementById('avgConfidence').innerText = (totalConf / data.length).toFixed(1);
+
+            const adminCount = data.filter(d => d.職稱 === "行政人員").length;
+            document.getElementById('adminRatio').innerText = Math.round((adminCount / data.length) * 100) + "%";
+
+            // 2. 職稱統計 (圖表)
+            const jobMap = {};
+            data.forEach(d => jobMap[d.職稱] = (jobMap[d.職稱] || 0) + 1);
+            updateJobChart(jobMap);
+
+            // 3. 頻率統計 (圖表)
+            const freqMap = {};
+            data.forEach(d => freqMap[d.AI使用頻率] = (freqMap[d.AI使用頻率] || 0) + 1);
+            updateFreqChart(freqMap);
+
+            // 4. 清單渲染
+            const listBody = document.getElementById('studentList');
+            listBody.innerHTML = '';
+            data.slice(-10).reverse().forEach(d => {
+                const row = `
+                    <tr class="hover:bg-gray-50 transition">
+                        <td class="px-6 py-4 text-sm text-gray-500">${new Date(d.報名時間).toLocaleDateString()}</td>
+                        <td class="px-6 py-4 font-bold text-gray-800">${d.姓名}</td>
+                        <td class="px-6 py-4 text-gray-600">${d.單位}</td>
+                        <td class="px-6 py-4"><span class="px-3 py-1 bg-macaron-yellow text-yellow-700 rounded-full text-xs font-bold">${d.職稱}</span></td>
+                        <td class="px-6 py-4 text-sm text-gray-500 truncate max-w-xs">${d.需求痛點}</td>
+                    </tr>
+                `;
+                listBody.innerHTML += row;
+            });
+        }
+
+        function updateJobChart(jobData) {
+            const ctx = document.getElementById('jobChart').getContext('2d');
+            if (jobChart) jobChart.destroy();
+            jobChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: Object.keys(jobData),
+                    datasets: [{
+                        data: Object.values(jobData),
+                        backgroundColor: ['#FFD1DC', '#B5E2FF', '#C1E1C1', '#E6E6FA', '#FFFACD', '#FFDAB9'],
+                        borderWidth: 0
+                    }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+            });
+        }
+
+        function updateFreqChart(freqData) {
+            const ctx = document.getElementById('freqChart').getContext('2d');
+            if (freqChart) freqChart.destroy();
+            freqChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: Object.keys(freqData),
+                    datasets: [{
+                        label: '人數',
+                        data: Object.values(freqData),
+                        backgroundColor: '#B5E2FF',
+                        borderRadius: 10
+                    }]
+                },
+                options: { 
+                    responsive: true, 
+                    maintainAspectRatio: false, 
+                    plugins: { legend: { display: false } },
+                    scales: { y: { beginAtZero: true, grid: { display: false } }, x: { grid: { display: false } } }
+                }
+            });
+        }
+
+        // 初始化載入
+        window.onload = fetchData;
+    </script>
+</body>
+</html>
