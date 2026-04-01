@@ -1,0 +1,53 @@
+/**
+ * 處理來自網頁的 POST 請求 (報名寫入)
+ */
+function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("報名資料");
+  try {
+    var data = JSON.parse(e.postData.contents);
+    var row = [
+      new Date(),           // 報名時間
+      data.name,            // 姓名
+      data.email,           // Email
+      data.department,      // 單位
+      data.jobTitle,        // 職稱
+      data.snacks,          // 點心需求
+      data.aiFrequency,     // AI使用頻率
+      data.aiTools,         // 已用過的AI工具
+      data.confidence,      // 信心分數
+      data.painPoints,      // 需求痛點
+      data.message          // 會前補充
+    ];
+    sheet.appendRow(row);
+    return ContentService.createTextOutput(JSON.stringify({"result": "success"}))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({"result": "error", "error": err.toString()}))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+/**
+ * 處理來自網頁的 GET 請求 (儀表板讀取)
+ */
+function doGet(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("報名資料");
+  var rows = sheet.getDataRange().getValues();
+  var headers = rows.shift(); // 移除標題列
+  
+  var data = rows.map(function(row) {
+    var obj = {};
+    headers.forEach(function(header, i) {
+      obj[header] = row[i];
+    });
+    return obj;
+  });
+  
+  return ContentService.createTextOutput(JSON.stringify(data))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doOptions(e) {
+  return ContentService.createTextOutput("")
+    .setMimeType(ContentService.MimeType.TEXT);
+}
